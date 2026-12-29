@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.provider.AlarmClock;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -25,6 +26,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
     private TextView text;
     private TextToSpeech tts;
+    private boolean again = false;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -50,7 +52,21 @@ public class MainActivity extends Activity {
         setContentView(box);
 
         tts = new TextToSpeech(this, status -> {
-            if (status == TextToSpeech.SUCCESS) tts.setLanguage(new Locale("ru", "RU"));
+            if (status != TextToSpeech.SUCCESS) return;
+            tts.setLanguage(new Locale("ru", "RU"));
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) { }
+                @Override public void onError(String id) { }
+                @Override public void onDone(String id) {
+                    // после ответа слушаем снова, только если Jarvis на экране
+                    text.postDelayed(() -> {
+                        if (again && hasWindowFocus()) {
+                            again = false;
+                            listen();
+                        }
+                    }, 500);
+                }
+            });
         });
     }
 
@@ -74,6 +90,13 @@ public class MainActivity extends Activity {
 
     private void run(String heard) {
         String c = heard.toLowerCase(new Locale("ru")).replace('ё', 'е').replace("джарвис", "").trim();
+        if (c.equals("стоп") || c.equals("хватит")) {
+            again = false;
+            say("Хорошо, молчу");
+            return;
+        }
+        // после открытия приложения или поиска микрофон не включаем
+        again = !(c.startsWith("открой ") || c.startsWith("запусти ") || c.startsWith("найди "));
         try {
             if (c.contains("фонар")) {
                 torch(!c.contains("выключ"));
