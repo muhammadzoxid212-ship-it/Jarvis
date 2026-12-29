@@ -2,13 +2,18 @@ package com.my.jarvis;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.AlarmClock;
+import android.provider.ContactsContract.CommonDataKinds.Phone;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -95,10 +100,32 @@ public class MainActivity extends Activity {
             say("Хорошо, молчу");
             return;
         }
-        // после открытия приложения или поиска микрофон не включаем
-        again = !(c.startsWith("открой ") || c.startsWith("запусти ") || c.startsWith("найди "));
+        // если уходим из Jarvis, микрофон не включаем
+        again = !(c.startsWith("открой ") || c.startsWith("запусти ") || c.startsWith("найди ")
+                || c.startsWith("позвони ") || c.contains("домой") || c.contains("вай фай")
+                || c.contains("wi-fi") || c.contains("wifi") || c.contains("блютуз")
+                || c.contains("bluetooth"));
         try {
-            if (c.contains("фонар")) {
+            if (c.startsWith("позвони ")) {
+                call(c.substring(8).trim());
+            } else if (c.contains("домой") || c.contains("главный экран")) {
+                say("Выхожу на главный экран");
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+            } else if (c.contains("вай фай") || c.contains("wi-fi") || c.contains("wifi")) {
+                say("Открываю вай фай");
+                startActivity(new Intent("android.settings.panel.action.WIFI"));
+            } else if (c.contains("блютуз") || c.contains("bluetooth")) {
+                say("Открываю блютуз");
+                startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            } else if (c.contains("громче")) {
+                volume(AudioManager.ADJUST_RAISE, "Сделал громче");
+            } else if (c.contains("тише")) {
+                volume(AudioManager.ADJUST_LOWER, "Сделал тише");
+            } else if (c.contains("ярче") || (c.contains("яркость") && c.contains("максим"))) {
+                brightness(c.contains("максим") ? 255 : 60, "Сделал ярче");
+            } else if (c.contains("темнее") || (c.contains("яркость") && c.contains("миним"))) {
+                brightness(c.contains("миним") ? -255 : -60, "Сделал темнее");
+            } else if (c.contains("фонар")) {
                 torch(!c.contains("выключ"));
             } else if (c.contains("таймер")) {
                 timer(c);
@@ -184,6 +211,65 @@ public class MainActivity extends Activity {
             }
         }
         say("Не нашел приложение " + name);
+    }
+
+    private void volume(int direction, String answer) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        for (int i = 0; i < 2; i++) {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
+        }
+        say(answer);
+    }
+
+    private void brightness(int step, String answer) throws Exception {
+        if (!Settings.System.canWrite(this)) {
+            again = false;
+            say("Разрешите Jarvis менять настройки и повторите команду");
+            startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        int now = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+        int value = Math.max(10, Math.min(255, now + step));
+        Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
+        Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, value);
+        say(answer);
+    }
+
+    private void call(String name) {
+        if (checkSelfPermission("android.permission.READ_CONTACTS") != PackageManager.PERMISSION_GRANTED) {
+            again = false;
+            requestPermissions(new String[]{"android.permission.READ_CONTACTS"}, 2);
+            say("Разрешите доступ к контактам и повторите команду");
+            return;
+        }
+        // убираем окончание: «маме» найдет контакт «Мама»
+        String stem = name.length() > 3 ? name.substring(0, name.length() - 1) : name;
+        String number = null;
+        String found = null;
+        try (Cursor cur = getContentResolver().query(Phone.CONTENT_URI,
+                new String[]{Phone.DISPLAY_NAME, Phone.NUMBER}, null, null, null)) {
+            while (cur != null && cur.moveToNext()) {
+                String n = cur.getString(0);
+                if (n == null) continue;
+                String low = n.toLowerCase(new Locale("ru")).replace('ё', 'е');
+                if (low.equals(name)) {
+                    found = n;
+                    number = cur.getString(1);
+                    break;
+                }
+                if (number == null && low.startsWith(stem)) {
+                    found = n;
+                    number = cur.getString(1);
+                }
+            }
+        }
+        if (number == null) {
+            say("Не нашел контакт " + name);
+            return;
+        }
+        say(found + ". Нажмите кнопку вызова");
+        startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))));
     }
 
     private void say(String s) {
